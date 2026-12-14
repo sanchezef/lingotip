@@ -6,13 +6,13 @@ import SwiftUI
 import Translation
 #endif
 
-func runTranslationProbe() -> Int32 {
+func runTranslationProbe(from source: TranslationSource) -> Int32 {
     guard #available(macOS 15.0, *) else {
         return translationFailure("The Apple Translation probe requires macOS 15 or later.")
     }
 
     #if compiler(>=6.0) && canImport(Translation)
-    return MainActor.assumeIsolated { runAppleTranslationProbe() }
+    return MainActor.assumeIsolated { runAppleTranslationProbe(from: source) }
     #else
     return translationFailure("Build the Apple Translation probe with Swift 6 and the macOS 15 SDK or later.")
     #endif
@@ -26,7 +26,7 @@ private func translationFailure(_ message: String) -> Int32 {
 #if compiler(>=6.0) && canImport(Translation)
 @available(macOS 15.0, *)
 @MainActor
-private func runAppleTranslationProbe() -> Int32 {
+private func runAppleTranslationProbe(from source: TranslationSource) -> Int32 {
     let application = NSApplication.shared
     application.setActivationPolicy(.accessory)
 
@@ -40,10 +40,10 @@ private func runAppleTranslationProbe() -> Int32 {
     window.title = "LingoTip · Apple Translation"
     window.isReleasedWhenClosed = false
     window.delegate = windowDelegate
-    window.contentView = NSHostingView(rootView: TranslationProbeView())
+    window.contentView = NSHostingView(rootView: TranslationProbeView(source: source))
     window.center()
 
-    print("Testing Apple Translation (English to Russian)")
+    print("Testing Apple Translation (\(source.displayName) to Russian)")
     fflush(stdout)
     application.activate()
     window.makeKeyAndOrderFront(nil)
@@ -59,30 +59,35 @@ private final class TranslationProbeWindowDelegate: NSObject, NSWindowDelegate {
 
 @available(macOS 15.0, *)
 private struct TranslationProbeView: View {
-    private let source = AppleTranslationPair.source
-    private let target = AppleTranslationPair.target
-    private let sample = "The meeting starts at nine tomorrow morning."
+    let source: TranslationSource
+
+    private var sample: String {
+        switch source {
+        case .english: return "The meeting starts at nine tomorrow morning."
+        case .french: return "La réunion commence demain matin à neuf heures."
+        }
+    }
 
     var body: some View {
         VStack(spacing: 8) {
-            Text("English-to-Russian translation probe")
+            Text("\(source.displayName)-to-Russian translation probe")
             Text(verbatim: sample)
         }
         .padding()
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .translationTask(source: source, target: target) { session in
+        .translationTask(source: source.localeLanguage, target: TranslationSource.targetLanguage) { session in
             let availability = LanguageAvailability()
-            switch await availability.status(from: source, to: target) {
+            switch await availability.status(from: source.localeLanguage, to: TranslationSource.targetLanguage) {
             case .installed:
                 print("The language packs are installed.")
             case .supported:
                 print("Download the language packs when macOS prompts you.")
             case .unsupported:
-                exit(translationFailure("Apple Translation does not support English to Russian on this Mac."))
+                exit(translationFailure("Apple Translation does not support \(source.displayName) to Russian on this Mac."))
             @unknown default:
-                exit(translationFailure("Apple Translation returned an unknown status for English to Russian."))
+                exit(translationFailure("Apple Translation returned an unknown status for \(source.displayName) to Russian."))
             }
-            print("EN: \(sample)")
+            print("\(source.rawValue.uppercased()): \(sample)")
             fflush(stdout)
 
             do {

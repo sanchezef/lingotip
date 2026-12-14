@@ -5,14 +5,18 @@ let arguments = Array(CommandLine.arguments.dropFirst())
 switch arguments {
 case []:
     exit(runLingoTip())
-case ["--translation-probe"]:
-    exit(runTranslationProbe())
+case _ where arguments.first == "--translation-probe":
+    guard arguments.count <= 2, let source = TranslationSource(rawValue: arguments.dropFirst().first ?? "en") else {
+        writeProbeLine("Usage: lingotip --translation-probe [en | fr]", to: .standardError)
+        exit(EXIT_FAILURE)
+    }
+    exit(runTranslationProbe(from: source))
 case ["--tooltip-probe"]:
     exit(runTooltipProbe())
 case ["--diagnostics"], ["--selection-probe"]:
     break
 default:
-    writeProbeLine("Usage: lingotip [--diagnostics | --selection-probe | --translation-probe | --tooltip-probe]", to: .standardError)
+    writeProbeLine("Usage: lingotip [--diagnostics | --selection-probe | --translation-probe [en | fr] | --tooltip-probe]", to: .standardError)
     exit(EXIT_FAILURE)
 }
 

@@ -21,9 +21,9 @@ func runLingoTip() -> Int32 {
 
 #if compiler(>=6.0) && canImport(Translation)
 @available(macOS 15.0, *)
-enum AppleTranslationPair {
-    static let source = Locale.Language(identifier: "en")
-    static let target = Locale.Language(identifier: "ru")
+extension TranslationSource {
+    var localeLanguage: Locale.Language { Locale.Language(identifier: rawValue) }
+    static let targetLanguage = Locale.Language(identifier: "ru")
 }
 
 @available(macOS 15.0, *)
@@ -36,14 +36,18 @@ private func runTranslationWorkflow() -> Int32 {
             reader.request { _, result in complete(result) }
         },
         translate: { text, cursor, complete, onCursorMoved in
+            guard let source = TranslationSource.detect(in: text) else {
+                complete(.failure(TranslationUnavailable.sourceLanguage))
+                return
+            }
             // macOS 15 vends a session for the lifetime of a mounted SwiftUI view.
-            let host = NSHostingView(rootView: AppleTranslationTask(text: text, complete: complete))
+            let host = NSHostingView(rootView: AppleTranslationTask(text: text, source: source, complete: complete))
             tooltip.show("Translating…", near: cursor, hosting: host, onCursorMoved: onCursorMoved)
         },
         hideTooltip: tooltip.hide,
         showTooltip: { text, cursor in tooltip.show(text, near: cursor) }
     )
-    return runControlTHotKey(activationPolicy: .accessory, actionDescription: "translate the selection from English to Russian") {
+    return runControlTHotKey(activationPolicy: .accessory, actionDescription: "translate English or French into Russian") {
         MainActor.assumeIsolated { workflow.request(near: NSEvent.mouseLocation) }
     }
 }
@@ -51,10 +55,11 @@ private func runTranslationWorkflow() -> Int32 {
 @available(macOS 15.0, *)
 private struct AppleTranslationTask: View {
     let text: String
+    let source: TranslationSource
     let complete: @MainActor (Result<String, Error>) -> Void
 
     var body: some View {
-        Color.clear.translationTask(source: AppleTranslationPair.source, target: AppleTranslationPair.target) { session in
+        Color.clear.translationTask(source: source.localeLanguage, target: TranslationSource.targetLanguage) { session in
             let result = await translate(using: session)
             if !Task.isCancelled {
                 complete(result)
@@ -63,12 +68,12 @@ private struct AppleTranslationTask: View {
     }
 
     private func translate(using session: TranslationSession) async -> Result<String, Error> {
-        let availability = await LanguageAvailability().status(from: AppleTranslationPair.source, to: AppleTranslationPair.target)
+        let availability = await LanguageAvailability().status(from: source.localeLanguage, to: TranslationSource.targetLanguage)
         switch availability {
         case .installed: break
-        case .supported: return .failure(TranslationUnavailable.languagePackages)
-        case .unsupported: return .failure(TranslationUnavailable.languagePair)
-        @unknown default: return .failure(TranslationUnavailable.languagePair)
+        case .supported: return .failure(TranslationUnavailable.languagePackages(source))
+        case .unsupported: return .failure(TranslationUnavailable.languagePair(source))
+        @unknown default: return .failure(TranslationUnavailable.languagePair(source))
         }
         do {
             try Task.checkCancellation()
@@ -84,16 +89,19 @@ private struct AppleTranslationTask: View {
 }
 
 private enum TranslationUnavailable: LocalizedError {
-    case languagePackages
-    case languagePair
+    case sourceLanguage
+    case languagePackages(TranslationSource)
+    case languagePair(TranslationSource)
     case emptyResult
 
     var errorDescription: String? {
         switch self {
-        case .languagePackages:
-            return "Run lingotip --translation-probe to download the language packs."
-        case .languagePair:
-            return "Apple Translation does not support English to Russian on this Mac."
+        case .sourceLanguage:
+            return "Select a phrase in English or French."
+        case .languagePackages(let source):
+            return "Run lingotip --translation-probe \(source.rawValue) to download the language packs."
+        case .languagePair(let source):
+            return "Apple Translation does not support \(source.displayName) to Russian on this Mac."
         case .emptyResult:
             return "Apple Translation returned empty text."
         }

@@ -1,13 +1,13 @@
 # LingoTip for macOS
 
-Select English text in Slack, Google Chrome, or VS Code and press **Control+T**. The Russian translation appears next to the pointer. The tooltip closes when you move the pointer, and the original window keeps keyboard focus.
+Select English or French text in Slack, Google Chrome, or VS Code and press **Control+T**. LingoTip detects the source language and shows the Russian translation next to the pointer. The tooltip closes when you move the pointer, and the original window keeps keyboard focus.
 
 ## Requirements
 
 - macOS 15 or later.
 - Swift 6 and the macOS 15 SDK or later to build the executable.
 - macOS **Accessibility** permission to read the selection. [Apple's instructions](https://support.apple.com/guide/mac-help/mh43185/mac)
-- English and Russian language packs for Apple Translation. An internet connection may be needed to download them. Translation runs on the device without an API key. [Apple Translation](https://developer.apple.com/documentation/translation/translationsession)
+- The English and Russian language packs for English text, or the French and Russian language packs for French text. An internet connection may be needed to download them. Language detection and translation run on the device without an API key. [Apple Translation](https://developer.apple.com/documentation/translation/translationsession)
 
 ## Build and run
 
@@ -19,10 +19,11 @@ swift build -c release --product lingotip && ./.build/release/lingotip --diagnos
 
 If the diagnostic reports that Accessibility permission is missing, check **System Settings → Privacy & Security → Accessibility** and rerun the diagnostic.
 
-If the language packs are missing, run the translation probe and approve the download when macOS prompts you.
+If the language packs are missing, run the translation probe for the source language you want to use and approve the download when macOS prompts you.
 
 ```sh
-./.build/release/lingotip --translation-probe
+./.build/release/lingotip --translation-probe en
+./.build/release/lingotip --translation-probe fr
 ```
 
 Start LingoTip from a regular Terminal session. To stop it, return to that Terminal session and press **Ctrl+C**.
@@ -45,7 +46,7 @@ Build and run LingoTip on the target Mac using the instructions above. Record th
 
 | Application | What to select |
 |---|---|
-| Slack | An English phrase in a test message |
+| Slack | An English message followed by a French message |
 | Google Chrome | A sentence on a web page |
 | VS Code | Part of a line in the editor |
 
@@ -61,5 +62,5 @@ Use `--selection-probe` to print the current selection in Terminal, or `--toolti
 
 ## Limitations
 
-- LingoTip translates from English into Russian. Apple Translation may render colloquial expressions and Git jargon literally.
+- LingoTip detects English and French. For ambiguous short messages, try selecting a full sentence. Apple Translation may render colloquial expressions and Git jargon literally.
 - The VS Code fallback uses ⌘C and checks the editor's clipboard metadata. It skips ambiguous results, such as multiple selections or a single line selected with its trailing line break.

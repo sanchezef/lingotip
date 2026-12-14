@@ -1,0 +1,5 @@
+/.build/
+/TASKS.md
+.agent-kit.json
+.github/workflows/agent-kit-checks.yml
+ci/agent-kit-check.mjs

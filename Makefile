@@ -10,9 +10,9 @@ archive: .build/lingotip-macos.zip
 
 source-archive: .build/lingotip-source.zip
 
-.build/lingotip-source.zip: Package.swift $(swift_sources) $(swift_tests) Makefile
+.build/lingotip-source.zip: README.md Makefile Package.swift $(swift_sources) $(swift_tests)
 	mkdir -p $(@D)
-	zip -q - Package.swift $(swift_sources) $(swift_tests) > $@
+	zip -q - $^ > $@
 
 .build/lingotip-macos.zip: .build/lingotip
 	zip -q -j - $< > $@

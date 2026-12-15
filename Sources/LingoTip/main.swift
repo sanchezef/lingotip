@@ -7,16 +7,22 @@ case []:
     exit(runLingoTip())
 case _ where arguments.first == "--translation-probe":
     guard arguments.count <= 2, let source = TranslationSource(rawValue: arguments.dropFirst().first ?? "en") else {
-        writeProbeLine("Usage: lingotip --translation-probe [en | fr]", to: .standardError)
+        writeProbeLine("Usage: lingotip --translation-probe [en | fr | ru]", to: .standardError)
         exit(EXIT_FAILURE)
     }
     exit(runTranslationProbe(from: source))
+case _ where arguments.first == "--translation-compare":
+    guard arguments.count == 2, let source = TranslationSource(rawValue: arguments[1]) else {
+        writeProbeLine("Usage: pbpaste | lingotip --translation-compare [en | fr | ru]", to: .standardError)
+        exit(EXIT_FAILURE)
+    }
+    exit(runTranslationComparison(from: source))
 case ["--tooltip-probe"]:
     exit(runTooltipProbe())
 case ["--diagnostics"], ["--selection-probe"]:
     break
 default:
-    writeProbeLine("Usage: lingotip [--diagnostics | --selection-probe | --translation-probe [en | fr] | --tooltip-probe]", to: .standardError)
+    writeProbeLine("Usage: lingotip [--diagnostics | --selection-probe | --translation-probe [en | fr | ru] | --translation-compare {en | fr | ru} | --tooltip-probe]", to: .standardError)
     exit(EXIT_FAILURE)
 }
 

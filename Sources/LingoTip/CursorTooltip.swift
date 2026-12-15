@@ -26,7 +26,9 @@ final class CursorTooltip {
     }
 
     func show(_ text: String, near cursor: NSPoint, hosting view: NSView? = nil, onCursorMoved: (() -> Void)? = nil) {
-        guard cursorPosition() == cursor else {
+        let keepHosting = view != nil && onCursorMoved == nil
+        let pointerMoved = cursorPosition() != cursor
+        guard !pointerMoved || keepHosting else {
             hide()
             onCursorMoved?()
             return
@@ -57,10 +59,19 @@ final class CursorTooltip {
             view.frame = background.bounds
             background.addSubview(view, positioned: .below, relativeTo: label)
         }
+        panel.alphaValue = pointerMoved ? 0 : 1
         panel.orderFrontRegardless()
+        guard !pointerMoved else { return }
 
         let monitor = Timer(timeInterval: 1.0 / 30.0, repeats: true) { [weak self] _ in
             guard let self, self.cursorPosition() != cursor else { return }
+            if keepHosting {
+                // Keep the SwiftUI session mounted until the draft translation completes.
+                self.cursorMonitor?.invalidate()
+                self.cursorMonitor = nil
+                self.panel?.alphaValue = 0
+                return
+            }
             self.hide()
             onCursorMoved?()
         }

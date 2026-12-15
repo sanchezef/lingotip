@@ -23,7 +23,6 @@ func runLingoTip() -> Int32 {
 @available(macOS 15.0, *)
 extension TranslationSource {
     var localeLanguage: Locale.Language { Locale.Language(identifier: rawValue) }
-    static let targetLanguage = Locale.Language(identifier: "ru")
 }
 
 @available(macOS 15.0, *)
@@ -31,44 +30,66 @@ extension TranslationSource {
 private func runTranslationWorkflow() -> Int32 {
     let reader = SelectionReader()
     let tooltip = CursorTooltip()
+    var standaloneTask: Task<Void, Never>?
     let workflow = TranslationWorkflow(
         readSelection: { complete in
             reader.request { _, result in complete(result) }
         },
-        translate: { text, cursor, complete, onCursorMoved in
-            guard let source = TranslationSource.detect(in: text) else {
-                complete(.failure(TranslationUnavailable.sourceLanguage))
+        translate: { text, source, cursor, complete, onCursorMoved in
+            let request = AppleTranslationRequest(text: text, source: source)
+            #if compiler(>=6.2)
+            if #available(macOS 26.0, *), source == .russian {
+                tooltip.show("Translating…", near: cursor)
+                standaloneTask = Task {
+                    let session = TranslationSession(installedSource: source.localeLanguage, target: source.target.localeLanguage)
+                    let result = await request.translate(using: session)
+                    if !Task.isCancelled {
+                        await complete(result)
+                    }
+                }
                 return
             }
+            #endif
             // macOS 15 vends a session for the lifetime of a mounted SwiftUI view.
-            let host = NSHostingView(rootView: AppleTranslationTask(text: text, source: source, complete: complete))
+            let host = NSHostingView(rootView: AppleTranslationTask(request: request, complete: complete))
             tooltip.show("Translating…", near: cursor, hosting: host, onCursorMoved: onCursorMoved)
         },
-        hideTooltip: tooltip.hide,
-        showTooltip: { text, cursor in tooltip.show(text, near: cursor) }
+        hideTooltip: {
+            standaloneTask?.cancel()
+            standaloneTask = nil
+            tooltip.hide()
+        },
+        showTooltip: { text, cursor in tooltip.show(text, near: cursor) },
+        cursorPosition: { NSEvent.mouseLocation },
+        report: { writeProbeLine($0, to: .standardError) }
     )
-    return runControlTHotKey(activationPolicy: .accessory, actionDescription: "translate English or French into Russian") {
+    return runControlTHotKey(activationPolicy: .accessory, actionDescription: "translate English or French into Russian, or Russian into English") {
         MainActor.assumeIsolated { workflow.request(near: NSEvent.mouseLocation) }
     }
 }
 
 @available(macOS 15.0, *)
 private struct AppleTranslationTask: View {
-    let text: String
-    let source: TranslationSource
-    let complete: @MainActor (Result<String, Error>) -> Void
+    let request: AppleTranslationRequest
+    let complete: @MainActor (Result<String, Error>) async -> Void
 
     var body: some View {
-        Color.clear.translationTask(source: source.localeLanguage, target: TranslationSource.targetLanguage) { session in
-            let result = await translate(using: session)
+        Color.clear.translationTask(source: request.source.localeLanguage, target: request.source.target.localeLanguage) { session in
+            let result = await request.translate(using: session)
             if !Task.isCancelled {
-                complete(result)
+                await complete(result)
             }
         }
     }
+}
 
-    private func translate(using session: TranslationSession) async -> Result<String, Error> {
-        let availability = await LanguageAvailability().status(from: source.localeLanguage, to: TranslationSource.targetLanguage)
+@available(macOS 15.0, *)
+private struct AppleTranslationRequest {
+    let text: String
+    let source: TranslationSource
+
+    func translate(using session: TranslationSession) async -> Result<String, Error> {
+        let availability = await LanguageAvailability().status(from: source.localeLanguage, to: source.target.localeLanguage)
         switch availability {
         case .installed: break
         case .supported: return .failure(TranslationUnavailable.languagePackages(source))
@@ -89,19 +110,16 @@ private struct AppleTranslationTask: View {
 }
 
 private enum TranslationUnavailable: LocalizedError {
-    case sourceLanguage
     case languagePackages(TranslationSource)
     case languagePair(TranslationSource)
     case emptyResult
 
     var errorDescription: String? {
         switch self {
-        case .sourceLanguage:
-            return "Select a phrase in English or French."
         case .languagePackages(let source):
             return "Run lingotip --translation-probe \(source.rawValue) to download the language packs."
         case .languagePair(let source):
-            return "Apple Translation does not support \(source.displayName) to Russian on this Mac."
+            return "Apple Translation does not support \(source.displayName) to \(source.target.displayName) on this Mac."
         case .emptyResult:
             return "Apple Translation returned empty text."
         }

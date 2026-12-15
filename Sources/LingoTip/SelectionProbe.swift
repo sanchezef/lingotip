@@ -11,9 +11,9 @@ func runSelectionProbe() -> Int32 {
             reader.request { appName, result in
                 let prefix = appName.map { "[\($0)] " } ?? ""
                 switch result {
-                case .text(let text, via: .accessibility):
+                case .text(let text, via: .accessibility, replace: _):
                     writeProbeLine("\(prefix)Selection: \(String(reflecting: text))")
-                case .text(let text, via: .clipboard):
+                case .text(let text, via: .clipboard, replace: _):
                     writeProbeLine("\(prefix)Selection via ⌘C: \(String(reflecting: text))")
                 case .unavailable(let message):
                     writeProbeLine(prefix + message)
@@ -24,12 +24,14 @@ func runSelectionProbe() -> Int32 {
 }
 
 enum SelectionResult {
+    typealias Replace = @MainActor (String) async -> Bool
+
     enum Source {
         case accessibility
         case clipboard
     }
 
-    case text(String, via: Source)
+    case text(String, via: Source, replace: Replace? = nil)
     case unavailable(String)
 }
 
@@ -37,6 +39,7 @@ final class SelectionReader {
     private let systemAccessibility = AXUIElementCreateSystemWide()
     private var pending: (application: NSRunningApplication?, complete: (String?, SelectionResult) -> Void)?
     private var reading = false
+    private var pendingReplacement: Task<Bool, Never>?
 
     init() {
         AXUIElementSetMessagingTimeout(systemAccessibility, 0.5)
@@ -51,6 +54,9 @@ final class SelectionReader {
             // Let any copy already in progress finish and restore the clipboard before starting another read.
             while let next = pending {
                 pending = nil
+                // A fallback copy must wait until an earlier paste restores the clipboard.
+                _ = await pendingReplacement?.value
+                guard pending == nil else { continue }
                 let result = await read(from: next.application)
                 if pending == nil {
                     next.complete(next.application?.localizedName ?? next.application?.bundleIdentifier, result)
@@ -97,9 +103,46 @@ final class SelectionReader {
         }
         return .unavailable("Could not read the selection.")
     }
+
+    @MainActor
+    private func readSelection(from element: AXUIElement, in application: NSRunningApplication) async -> SelectionResult {
+        var selectedValue: CFTypeRef?
+        let selectionStatus = AXUIElementCopyAttributeValue(element, kAXSelectedTextAttribute as CFString, &selectedValue)
+        let pid = application.processIdentifier
+        guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else {
+            return .unavailable("The active app changed. Press Control+T to try again.")
+        }
+
+        if selectionStatus == .success, let text = selectedValue as? String, !text.isEmpty {
+            return .text(text, via: .accessibility, replace: replacement(for: text, in: element, application: application))
+        }
+        if isVSCode(application.bundleIdentifier) {
+            return await VSCodeClipboardSelection.read(from: pid)
+        }
+        switch selectionStatus {
+        case .success where !(selectedValue is String):
+            return .unavailable("Accessibility returned the selection in an unexpected format.")
+        case .success, .noValue:
+            return .unavailable("No text selected.")
+        case .attributeUnsupported, .notImplemented:
+            return .unavailable("The focused element does not expose selected text through Accessibility.")
+        default:
+            return .unavailable("Could not read the selection (AX \(selectionStatus.rawValue)).")
+        }
+    }
+
+    @MainActor
+    private func replacement(for text: String, in element: AXUIElement, application: NSRunningApplication) -> SelectionResult.Replace? {
+        guard let selection = EditableSelection(text: text, element: element, application: application) else { return nil }
+        return { [weak self] translation in
+            guard let self, let task = selection.replace(with: translation) else { return false }
+            self.pendingReplacement = task
+            return await task.value
+        }
+    }
 }
 
-private func focusedElement(in root: AXUIElement, pid: pid_t) -> (element: AXUIElement?, status: AXError) {
+func focusedElement(in root: AXUIElement, pid: pid_t) -> (element: AXUIElement?, status: AXError) {
     var value: CFTypeRef?
     let status = AXUIElementCopyAttributeValue(root, kAXFocusedUIElementAttribute as CFString, &value)
     guard status == .success else { return (nil, status) }
@@ -119,32 +162,6 @@ private func prepareAccessibility(in root: AXUIElement, bundleID: String?) {
         // Chromium can activate its on-demand accessibility support when the app role is read.
         var role: CFTypeRef?
         AXUIElementCopyAttributeValue(root, kAXRoleAttribute as CFString, &role)
-    }
-}
-
-@MainActor
-private func readSelection(from element: AXUIElement, in application: NSRunningApplication) async -> SelectionResult {
-    var selectedValue: CFTypeRef?
-    let selectionStatus = AXUIElementCopyAttributeValue(element, kAXSelectedTextAttribute as CFString, &selectedValue)
-    guard NSWorkspace.shared.frontmostApplication?.processIdentifier == application.processIdentifier else {
-        return .unavailable("The active app changed. Press Control+T to try again.")
-    }
-
-    if selectionStatus == .success, let text = selectedValue as? String, !text.isEmpty {
-        return .text(text, via: .accessibility)
-    }
-    if isVSCode(application.bundleIdentifier) {
-        return await VSCodeClipboardSelection.read(from: application.processIdentifier)
-    }
-    switch selectionStatus {
-    case .success where !(selectedValue is String):
-        return .unavailable("Accessibility returned the selection in an unexpected format.")
-    case .success, .noValue:
-        return .unavailable("No text selected.")
-    case .attributeUnsupported, .notImplemented:
-        return .unavailable("The focused element does not expose selected text through Accessibility.")
-    default:
-        return .unavailable("Could not read the selection (AX \(selectionStatus.rawValue)).")
     }
 }
 

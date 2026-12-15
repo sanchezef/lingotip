@@ -23,8 +23,19 @@ final class TranslationSourceTests: XCTestCase {
         XCTAssertNil(TranslationSource.detect(in: link))
     }
 
+    func testDetectsRussianDraftsAndRoutesThemToEnglish() {
+        let source = TranslationSource.detect(in: "Посмотри этот PR перед встречей, пожалуйста.")
+        XCTAssertEqual(source, .russian)
+        XCTAssertEqual(source?.target, .english)
+        XCTAssertEqual(TranslationSource.detect(in: "Привет!"), .russian)
+        XCTAssertEqual(TranslationSource.detect(in: "Спасибо!"), .russian)
+        XCTAssertEqual(TranslationSource.english.target, .russian)
+        XCTAssertEqual(TranslationSource.french.target, .russian)
+    }
+
     func testRejectsUnsupportedLanguagesAndNonText() {
         XCTAssertNil(TranslationSource.detect(in: "Hola, ¿puedes revisar el cambio antes de la reunión?"))
+        XCTAssertNil(TranslationSource.detect(in: "Доброго ранку, чи можеш переглянути зміни?"))
         XCTAssertNil(TranslationSource.detect(in: "1234 !? ✅"))
     }
 }

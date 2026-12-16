@@ -13,10 +13,7 @@ struct EditableSelection {
     private let useDirectReplacement: Bool
 
     init?(text: String, element: AXUIElement, application: NSRunningApplication) {
-        guard let role = attribute(kAXRoleAttribute, of: element) as? String,
-              role == kAXTextFieldRole || role == kAXTextAreaRole || role == kAXComboBoxRole,
-              attribute(kAXSubroleAttribute, of: element) as? String != kAXSecureTextFieldSubrole,
-              attribute(kAXEnabledAttribute, of: element) as? Bool != false,
+        guard isTextField(element),
               let range = selectedRange(of: element), range.location >= 0, range.length > 0 else { return nil }
         let canReplace = isSettable(kAXSelectedTextAttribute, on: element)
         let canPaste = isSettable(kAXSelectedTextRangeAttribute, on: element) || isSettable(kAXValueAttribute, on: element)
@@ -28,10 +25,18 @@ struct EditableSelection {
         self.range = range
         self.canPaste = canPaste
         originalValue = attribute(kAXValueAttribute, of: element) as? String
-        // Paste goes through the editor's normal input handlers in Chromium and Electron.
+        // Paste goes through the editor's normal input handlers.
         let prefersPaste = application.bundleIdentifier == "com.tinyspeck.slackmacgap"
             || application.bundleIdentifier == "com.google.Chrome"
+            || ClipboardSelection(bundleID: application.bundleIdentifier) == .telegram
         useDirectReplacement = canReplace && !(prefersPaste && canPaste)
+    }
+
+    static func textFromFieldRange(in element: AXUIElement) -> String? {
+        guard isTextField(element), let range = selectedRange(of: element),
+              range.location >= 0, range.length > 0 else { return nil }
+        let value = attribute(kAXValueAttribute, of: element) as? String
+        return textInRange(range, of: element, value: value)
     }
 
     func replace(with translation: String) -> Task<Bool, Never>? {
@@ -57,12 +62,14 @@ struct EditableSelection {
                 ?? focusedElement(in: AXUIElementCreateSystemWide(), pid: pid).element,
               CFEqual(element, focused),
               let current = selectedRange(of: focused),
-              current.location == range.location, current.length == range.length,
-              let selectedText = attribute(kAXSelectedTextAttribute, of: focused) as? String,
-              selectedText.utf16.elementsEqual(text.utf16) else { return false }
-        if let originalValue, attribute(kAXValueAttribute, of: focused) as? String != originalValue {
-            return false
-        }
+              current.location == range.location, current.length == range.length else { return false }
+        let value = attribute(kAXValueAttribute, of: focused) as? String
+        if let originalValue, value != originalValue { return false }
+
+        let directText = attribute(kAXSelectedTextAttribute, of: focused) as? String
+        let selectedText = directText.flatMap { $0.isEmpty ? nil : $0 }
+            ?? textInRange(current, of: focused, value: value)
+        guard let selectedText, selectedText.utf16.elementsEqual(text.utf16) else { return false }
         return NSWorkspace.shared.frontmostApplication?.processIdentifier == pid
     }
 
@@ -104,25 +111,41 @@ struct EditableSelection {
                   value.substring(with: originalRange) == text else { return nil }
             return value.replacingCharacters(in: originalRange, with: translation)
         }
-        var translatedRange = CFRange(location: range.location, length: translation.utf16.count)
-        let rangeParameter = AXValueCreate(.cfRange, &translatedRange)
+        let translatedRange = CFRange(location: range.location, length: translation.utf16.count)
         let deadline = DispatchTime.now() + .milliseconds(750)
         repeat {
             try? await Task.sleep(nanoseconds: 40_000_000)
             if let expected, attribute(kAXValueAttribute, of: element) as? String == expected { return true }
-            if let rangeParameter {
-                var value: CFTypeRef?
-                let status = AXUIElementCopyParameterizedAttributeValue(
-                    element, kAXStringForRangeParameterizedAttribute as CFString, rangeParameter, &value
-                )
-                if status == .success, value as? String == translation,
-                   let selection = selectedRange(of: element),
-                   selection.location == translatedRange.location + translatedRange.length,
-                   selection.length == 0 { return true }
-            }
+            if textInRange(translatedRange, of: element, value: nil) == translation,
+               let selection = selectedRange(of: element),
+               selection.location == translatedRange.location + translatedRange.length,
+               selection.length == 0 { return true }
         } while DispatchTime.now() < deadline
         return false
     }
+}
+
+private func isTextField(_ element: AXUIElement) -> Bool {
+    guard let role = attribute(kAXRoleAttribute, of: element) as? String,
+          role == kAXTextFieldRole || role == kAXTextAreaRole || role == kAXComboBoxRole else { return false }
+    return attribute(kAXSubroleAttribute, of: element) as? String != kAXSecureTextFieldSubrole
+        && attribute(kAXEnabledAttribute, of: element) as? Bool != false
+}
+
+private func textInRange(_ range: CFRange, of element: AXUIElement, value: String?) -> String? {
+    if let value, range.location <= value.utf16.count, range.length <= value.utf16.count - range.location,
+       let bounds = Range(NSRange(location: range.location, length: range.length), in: value) {
+        return String(value[bounds])
+    }
+
+    var range = range
+    guard let parameter = AXValueCreate(.cfRange, &range) else { return nil }
+    var result: CFTypeRef?
+    let status = AXUIElementCopyParameterizedAttributeValue(
+        element, kAXStringForRangeParameterizedAttribute as CFString, parameter, &result
+    )
+    guard status == .success else { return nil }
+    return result as? String
 }
 
 private func selectedRange(of element: AXUIElement) -> CFRange? {

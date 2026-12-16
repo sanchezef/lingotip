@@ -2,9 +2,23 @@ import AppKit
 import Carbon.HIToolbox
 import CoreGraphics
 
-enum VSCodeClipboardSelection {
+enum ClipboardSelection {
+    case vsCode
+    case telegram
+
+    init?(bundleID: String?) {
+        switch bundleID {
+        case "com.microsoft.VSCode", "com.microsoft.VSCodeInsiders":
+            self = .vsCode
+        case "ru.keepcoder.Telegram", "org.telegram.desktop", "com.tdesktop.Telegram":
+            self = .telegram
+        default:
+            return nil
+        }
+    }
+
     @MainActor
-    static func read(from pid: pid_t) async -> SelectionResult {
+    func read(from pid: pid_t) async -> SelectionResult {
         guard CGPreflightPostEventAccess() else {
             return .unavailable("macOS blocked LingoTip from sending ⌘C. Check Accessibility permission.")
         }
@@ -30,39 +44,60 @@ enum VSCodeClipboardSelection {
         keyDown.postToPid(pid)
         keyUp.postToPid(pid)
 
-        // A Chromium renderer writes to the pasteboard asynchronously.
+        // The target may write to the pasteboard asynchronously.
         let deadline = DispatchTime.now() + .milliseconds(500)
-        let expectedCount = previous.changeCount + 1
+        let maximumUpdates = self == .telegram ? 2 : 1
         repeat {
             try? await Task.sleep(nanoseconds: 20_000_000)
             let currentCount = pasteboard.changeCount
-            guard currentCount <= expectedCount else {
+            let updates = currentCount - previous.changeCount
+            guard updates <= maximumUpdates else {
                 return .unavailable("The clipboard changed again. Press Control+T to try again.")
             }
-            if currentCount == expectedCount,
-               let data = pasteboard.data(forType: .init("org.chromium.web-custom-data")),
-               let metadata = VSCodeCopyMetadata(chromiumData: data) {
-                let selection = metadata.selection(from: pasteboard.string(forType: .string) ?? "")
-                guard previous.restore(on: pasteboard, ifUnchangedSince: expectedCount) else {
+            if self == .telegram, NSWorkspace.shared.frontmostApplication?.processIdentifier != pid {
+                return .unavailable("The active app changed. Press Control+T to try again.")
+            }
+            if let result = copiedSelection(on: pasteboard, clipboardUpdates: updates) {
+                guard previous.restore(on: pasteboard, ifUnchangedSince: currentCount) else {
                     return .unavailable("Could not restore the clipboard. The copied text was discarded.")
                 }
                 guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else {
                     return .unavailable("The active app changed. Press Control+T to try again.")
                 }
-                switch selection {
-                case .text(let text):
-                    return .text(text, via: .clipboard)
-                case .empty:
-                    return .unavailable("No text selected.")
-                case .ambiguous:
-                    return .unavailable("⌘C returned an ambiguous selection. Try selecting one fragment without a trailing line break.")
-                }
+                return result
             }
         } while DispatchTime.now() < deadline
 
-        return .unavailable(pasteboard.changeCount == previous.changeCount
-            ? "⌘C did not copy any new text."
-            : "Could not verify the selection using VS Code clipboard metadata.")
+        if pasteboard.changeCount == previous.changeCount {
+            return .unavailable("⌘C did not copy any new text.")
+        }
+        return .unavailable(self == .vsCode
+            ? "Could not verify the selection using VS Code clipboard metadata."
+            : "Telegram did not copy a text selection.")
+    }
+
+    @MainActor
+    func copiedSelection(on pasteboard: NSPasteboard, clipboardUpdates: Int) -> SelectionResult? {
+        switch self {
+        case .telegram:
+            // Telegram's formatted copy clears and then declares the clipboard types.
+            guard clipboardUpdates == 1 || (clipboardUpdates == 2
+                && pasteboard.data(forType: .init("TelegramTextPboardType")) != nil) else { return nil }
+            guard let text = pasteboard.string(forType: .string) else { return nil }
+            return text.isEmpty ? .unavailable("No text selected.") : .text(text, via: .clipboard)
+        case .vsCode:
+            guard clipboardUpdates == 1,
+                  let data = pasteboard.data(forType: .init("org.chromium.web-custom-data")),
+                  let metadata = VSCodeCopyMetadata(chromiumData: data) else { return nil }
+            switch metadata.selection(from: pasteboard.string(forType: .string) ?? "") {
+            case .text(let text):
+                return .text(text, via: .clipboard)
+            case .empty:
+                return .unavailable("No text selected.")
+            case .ambiguous:
+                return .unavailable("⌘C returned an ambiguous selection. Try selecting one fragment without a trailing line break.")
+            }
+        }
     }
 }
 

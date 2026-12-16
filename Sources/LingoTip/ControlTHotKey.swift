@@ -4,6 +4,7 @@ import Carbon.HIToolbox
 func runControlTHotKey(
     activationPolicy: NSApplication.ActivationPolicy,
     actionDescription: String,
+    showMenu: Bool = false,
     onPress: @escaping () -> Void
 ) -> Int32 {
     let application = NSApplication.shared
@@ -16,8 +17,7 @@ func runControlTHotKey(
     let context = Unmanaged.passUnretained(action).toOpaque()
     let installStatus = InstallEventHandler(eventTarget, handleControlT, 1, &event, context, &eventHandler)
     guard installStatus == noErr, let eventHandler else {
-        writeProbeLine("Could not install the hotkey handler (OSStatus \(installStatus)).", to: .standardError)
-        return EXIT_FAILURE
+        return hotKeyFailure("Could not install the hotkey handler (OSStatus \(installStatus)).", showAlert: showMenu)
     }
 
     let hotKeyID = EventHotKeyID(signature: 0x4C54_4950, id: 1) // LTIP
@@ -25,17 +25,30 @@ func runControlTHotKey(
     let registerStatus = RegisterEventHotKey(UInt32(kVK_ANSI_T), UInt32(controlKey), hotKeyID, eventTarget, 0, &hotKey)
     guard registerStatus == noErr, let hotKey else {
         RemoveEventHandler(eventHandler)
-        writeProbeLine("Could not register Control+T (OSStatus \(registerStatus)).", to: .standardError)
-        return EXIT_FAILURE
+        return hotKeyFailure("Could not register Control+T (OSStatus \(registerStatus)).", showAlert: showMenu)
     }
 
-    writeProbeLine("Control+T — \(actionDescription). Press Ctrl+C in Terminal to quit.")
-    withExtendedLifetime(action) {
+    let menu = showMenu ? LingoTipMenu() : nil
+    if menu == nil {
+        writeProbeLine("Control+T — \(actionDescription). Press Ctrl+C in Terminal to quit.")
+    }
+    withExtendedLifetime((action, menu)) {
         application.run()
         UnregisterEventHotKey(hotKey)
         RemoveEventHandler(eventHandler)
     }
     return EXIT_SUCCESS
+}
+
+private func hotKeyFailure(_ message: String, showAlert: Bool) -> Int32 {
+    writeProbeLine(message, to: .standardError)
+    if showAlert {
+        let alert = NSAlert()
+        alert.messageText = "LingoTip could not start"
+        alert.informativeText = message
+        alert.runModal()
+    }
+    return EXIT_FAILURE
 }
 
 private final class HotKeyAction {

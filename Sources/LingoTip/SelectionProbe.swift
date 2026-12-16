@@ -96,8 +96,8 @@ final class SelectionReader {
                 if pending != nil { return .unavailable("A newer request replaced this one.") }
                 continue
             }
-            if isVSCode(application.bundleIdentifier) {
-                return await VSCodeClipboardSelection.read(from: pid)
+            if let clipboard = ClipboardSelection(bundleID: application.bundleIdentifier) {
+                return await clipboard.read(from: pid)
             }
             return .unavailable("The focused element is unavailable (app AX \(appFocus.status.rawValue), system AX \(systemFocus.status.rawValue)).")
         }
@@ -116,8 +116,11 @@ final class SelectionReader {
         if selectionStatus == .success, let text = selectedValue as? String, !text.isEmpty {
             return .text(text, via: .accessibility, replace: replacement(for: text, in: element, application: application))
         }
-        if isVSCode(application.bundleIdentifier) {
-            return await VSCodeClipboardSelection.read(from: pid)
+        if let clipboard = ClipboardSelection(bundleID: application.bundleIdentifier) {
+            if clipboard == .telegram, let text = EditableSelection.textFromFieldRange(in: element), !text.isEmpty {
+                return .text(text, via: .accessibility, replace: replacement(for: text, in: element, application: application))
+            }
+            return await clipboard.read(from: pid)
         }
         switch selectionStatus {
         case .success where !(selectedValue is String):
@@ -155,7 +158,7 @@ func focusedElement(in root: AXUIElement, pid: pid_t) -> (element: AXUIElement?,
 }
 
 private func prepareAccessibility(in root: AXUIElement, bundleID: String?) {
-    if isVSCode(bundleID) || bundleID == "com.tinyspeck.slackmacgap" {
+    if ClipboardSelection(bundleID: bundleID) == .vsCode || bundleID == "com.tinyspeck.slackmacgap" {
         // Electron exposes its renderer tree to assistive clients through this attribute.
         AXUIElementSetAttributeValue(root, "AXManualAccessibility" as CFString, kCFBooleanTrue)
     } else {
@@ -163,8 +166,4 @@ private func prepareAccessibility(in root: AXUIElement, bundleID: String?) {
         var role: CFTypeRef?
         AXUIElementCopyAttributeValue(root, kAXRoleAttribute as CFString, &role)
     }
-}
-
-private func isVSCode(_ bundleID: String?) -> Bool {
-    bundleID == "com.microsoft.VSCode" || bundleID == "com.microsoft.VSCodeInsiders"
 }

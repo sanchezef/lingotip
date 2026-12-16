@@ -3,6 +3,51 @@ import XCTest
 @testable import LingoTip
 
 final class ClipboardSelectionTests: XCTestCase {
+    func testClipboardFallbackRecognizesTelegramClients() {
+        XCTAssertEqual(ClipboardSelection(bundleID: "ru.keepcoder.Telegram"), .telegram)
+        XCTAssertEqual(ClipboardSelection(bundleID: "com.tdesktop.Telegram"), .telegram)
+        XCTAssertEqual(ClipboardSelection(bundleID: "org.telegram.desktop"), .telegram)
+        XCTAssertEqual(ClipboardSelection(bundleID: "com.microsoft.VSCode"), .vsCode)
+        XCTAssertNil(ClipboardSelection(bundleID: "com.apple.TextEdit"))
+    }
+
+    @MainActor
+    func testTelegramCopyProvidesTextWithoutAnEditableSelection() async throws {
+        let pasteboard = NSPasteboard.withUniqueName()
+        defer { pasteboard.releaseGlobally() }
+
+        XCTAssertTrue(pasteboard.setString("Bonjour, merci !", forType: .string))
+        let selection = try XCTUnwrap(ClipboardSelection.telegram.copiedSelection(on: pasteboard, clipboardUpdates: 1))
+        guard case .text(let text, via: .clipboard, replace: let replace) = selection else {
+            return XCTFail("Expected copied text.")
+        }
+        XCTAssertEqual(text, "Bonjour, merci !")
+        XCTAssertNil(replace)
+        XCTAssertNil(ClipboardSelection.vsCode.copiedSelection(on: pasteboard, clipboardUpdates: 1))
+        XCTAssertNil(ClipboardSelection.telegram.copiedSelection(on: pasteboard, clipboardUpdates: 0))
+        XCTAssertNil(ClipboardSelection.telegram.copiedSelection(on: pasteboard, clipboardUpdates: 2))
+    }
+
+    @MainActor
+    func testRestoresClipboardAfterTelegramRichTextCopy() async throws {
+        let pasteboard = NSPasteboard.withUniqueName()
+        defer { pasteboard.releaseGlobally() }
+
+        XCTAssertTrue(pasteboard.setString("original clipboard", forType: .string))
+        let previous = try XCTUnwrap(ClipboardSnapshot(pasteboard))
+        let telegramType = NSPasteboard.PasteboardType("TelegramTextPboardType")
+        pasteboard.clearContents()
+        pasteboard.declareTypes([telegramType, .string], owner: nil)
+        XCTAssertTrue(pasteboard.setData(Data([0]), forType: telegramType))
+        XCTAssertTrue(pasteboard.setString("The change is ready for review.", forType: .string))
+
+        let updates = pasteboard.changeCount - previous.changeCount
+        XCTAssertEqual(updates, 2)
+        XCTAssertNotNil(ClipboardSelection.telegram.copiedSelection(on: pasteboard, clipboardUpdates: updates))
+        XCTAssertTrue(previous.restore(on: pasteboard, ifUnchangedSince: pasteboard.changeCount))
+        XCTAssertEqual(pasteboard.string(forType: .string), "original clipboard")
+    }
+
     func testReadsVSCodeMetadataAfterAnotherChromiumEntry() throws {
         let data = chromiumData(version: 1, emptySelection: false)
         let metadata = try XCTUnwrap(VSCodeCopyMetadata(chromiumData: data))

@@ -1,5 +1,9 @@
 import Foundation
 
+#if LINGOTIP_DISTRIBUTION && (!compiler(>=6.0) || !canImport(Translation))
+#error("Building LingoTip.app requires Swift 6 and the macOS 15 SDK or later.")
+#endif
+
 #if compiler(>=6.0) && canImport(Translation)
 import AppKit
 import SwiftUI
@@ -63,7 +67,11 @@ private func runTranslationWorkflow() -> Int32 {
         cursorPosition: { NSEvent.mouseLocation },
         report: { writeProbeLine($0, to: .standardError) }
     )
-    return runControlTHotKey(activationPolicy: .accessory, actionDescription: "translate English or French into Russian, or Russian into English") {
+    return runControlTHotKey(
+        activationPolicy: .accessory,
+        actionDescription: "translate English or French into Russian, or Russian into English",
+        showMenu: Bundle.main.bundleURL.pathExtension == "app"
+    ) {
         MainActor.assumeIsolated { workflow.request(near: NSEvent.mouseLocation) }
     }
 }
@@ -117,6 +125,9 @@ private enum TranslationUnavailable: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .languagePackages(let source):
+            if Bundle.main.bundleURL.pathExtension == "app" {
+                return "Open the LingoTip menu and download the \(source == .french ? "French and Russian" : "English and Russian") language packs."
+            }
             return "Run lingotip --translation-probe \(source.rawValue) to download the language packs."
         case .languagePair(let source):
             return "Apple Translation does not support \(source.displayName) to \(source.target.displayName) on this Mac."

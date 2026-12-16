@@ -11,6 +11,54 @@ final class ClipboardSelectionTests: XCTestCase {
         XCTAssertNil(ClipboardSelection(bundleID: "com.apple.TextEdit"))
     }
 
+    func testClipboardFallbackRecognizesBothKeynoteBundleIdentifiers() {
+        XCTAssertEqual(ClipboardSelection(bundleID: "com.apple.iWork.Keynote"), .keynote)
+        XCTAssertEqual(ClipboardSelection(bundleID: "com.apple.Keynote"), .keynote)
+    }
+
+    @MainActor
+    func testKeynoteCopyReadsRichTextWithoutEnablingReplacement() async throws {
+        let pasteboard = NSPasteboard.withUniqueName()
+        defer { pasteboard.releaseGlobally() }
+
+        let text = NSAttributedString(string: "Résultats de la semaine")
+        let range = NSRange(location: 0, length: text.length)
+        let rtf = try XCTUnwrap(text.rtf(from: range, documentAttributes: [:]))
+        let metadata = NSPasteboard.PasteboardType("com.apple.iWork.TSPNativeMetadata")
+        XCTAssertTrue(pasteboard.setData(rtf, forType: .rtf))
+        XCTAssertNil(ClipboardSelection.keynote.copiedSelection(on: pasteboard, clipboardUpdates: 2))
+        XCTAssertTrue(pasteboard.setData(Data([0]), forType: metadata))
+
+        let selection = try XCTUnwrap(ClipboardSelection.keynote.copiedSelection(on: pasteboard, clipboardUpdates: 2))
+        guard case .text(let copiedText, via: .clipboard, replace: let replace) = selection else {
+            return XCTFail("Expected copied text.")
+        }
+        XCTAssertEqual(copiedText, text.string)
+        XCTAssertNil(replace)
+    }
+
+    @MainActor
+    func testKeynoteCopyRejectsSlideObjectsAndRestoresClipboard() async throws {
+        let pasteboard = NSPasteboard.withUniqueName()
+        defer { pasteboard.releaseGlobally() }
+
+        XCTAssertTrue(pasteboard.setString("original clipboard", forType: .string))
+        let previous = try XCTUnwrap(ClipboardSnapshot(pasteboard))
+        pasteboard.clearContents()
+        XCTAssertTrue(pasteboard.setString("Label of the selected object", forType: .string))
+        XCTAssertTrue(pasteboard.setData(Data(), forType: .init("com.apple.iWork.pasteboardState.hasNativeDrawables")))
+        let copiedCount = pasteboard.changeCount
+
+        let selection = try XCTUnwrap(
+            ClipboardSelection.keynote.copiedSelection(on: pasteboard, clipboardUpdates: copiedCount - previous.changeCount)
+        )
+        guard case .unavailable = selection else {
+            return XCTFail("Expected the selected object to be rejected.")
+        }
+        XCTAssertTrue(previous.restore(on: pasteboard, ifUnchangedSince: copiedCount))
+        XCTAssertEqual(pasteboard.string(forType: .string), "original clipboard")
+    }
+
     @MainActor
     func testTelegramCopyProvidesTextWithoutAnEditableSelection() async throws {
         let pasteboard = NSPasteboard.withUniqueName()

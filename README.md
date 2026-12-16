@@ -4,6 +4,8 @@ Select text and press **Control+T**. LingoTip shows Russian translations of Engl
 
 In Telegram, select text within a message to read its translation or select part of a Russian draft in the composer to translate it into English.
 
+In Keynote, enter text editing mode and select words within a text box. English or French selections show a Russian tooltip. Russian selections in editable text can be replaced with English using Keynote's Paste and Match Style command.
+
 LingoTip shows the English translation in a tooltip if it cannot verify that it replaced the selection. Tooltips close when you move the pointer, and the original window keeps keyboard focus. Pointer movement can dismiss the progress tooltip while a Russian draft is still translating.
 
 ## Requirements
@@ -61,6 +63,7 @@ Build and run LingoTip on the target Mac using the instructions above. Record th
 |---|---|
 | Slack | An English message followed by a French message |
 | Telegram | Text within an English or French message, then part of an unsent Russian draft |
+| Keynote | Words inside a text box, followed by part of an editable Russian line |
 | Google Chrome | A sentence on a web page |
 | VS Code | Part of a line in the editor |
 
@@ -101,4 +104,5 @@ Use `fr` to compare French to Russian, or `ru` to compare Russian to English. Ap
 - LingoTip detects English, French, and Russian. For ambiguous short messages, try selecting a full sentence. Apple Translation may render colloquial expressions and Git jargon literally.
 - In-place replacement requires the app to expose a single selection in an editable field through Accessibility. LingoTip uses ⌘V in fields that expose an editable selection range without direct replacement, and restores the clipboard if it still owns it.
 - Telegram message selection can use ⌘C when the client provides copyable text. LingoTip restores the previous clipboard after reading the selection. A draft can be replaced when the client exposes its editable text range.
+- Keynote uses the same text selection in the slide editor that you use to copy a phrase. When Accessibility provides an editable selection, LingoTip can insert English in that text box.
 - The VS Code fallback uses ⌘C and checks the editor's clipboard metadata. Clipboard-only selections use the tooltip and skip ambiguous results such as multiple selections or a single line selected with its trailing line break.

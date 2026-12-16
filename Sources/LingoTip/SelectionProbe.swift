@@ -117,7 +117,7 @@ final class SelectionReader {
             return .text(text, via: .accessibility, replace: replacement(for: text, in: element, application: application))
         }
         if let clipboard = ClipboardSelection(bundleID: application.bundleIdentifier) {
-            if clipboard == .telegram, let text = EditableSelection.textFromFieldRange(in: element), !text.isEmpty {
+            if clipboard != .vsCode, let text = EditableSelection.textFromFieldRange(in: element), !text.isEmpty {
                 return .text(text, via: .accessibility, replace: replacement(for: text, in: element, application: application))
             }
             return await clipboard.read(from: pid)

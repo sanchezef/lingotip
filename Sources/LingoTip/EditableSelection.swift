@@ -11,6 +11,7 @@ struct EditableSelection {
     private let originalValue: String?
     private let canPaste: Bool
     private let useDirectReplacement: Bool
+    private let pasteFlags: CGEventFlags
 
     init?(text: String, element: AXUIElement, application: NSRunningApplication) {
         guard isTextField(element),
@@ -26,10 +27,13 @@ struct EditableSelection {
         self.canPaste = canPaste
         originalValue = attribute(kAXValueAttribute, of: element) as? String
         // Paste goes through the editor's normal input handlers.
+        let clipboardApp = ClipboardSelection(bundleID: application.bundleIdentifier)
         let prefersPaste = application.bundleIdentifier == "com.tinyspeck.slackmacgap"
             || application.bundleIdentifier == "com.google.Chrome"
-            || ClipboardSelection(bundleID: application.bundleIdentifier) == .telegram
+            || clipboardApp == .telegram || clipboardApp == .keynote
         useDirectReplacement = canReplace && !(prefersPaste && canPaste)
+        // Keynote's Paste and Match Style adopts the destination text style.
+        pasteFlags = clipboardApp == .keynote ? [.maskCommand, .maskAlternate, .maskShift] : .maskCommand
     }
 
     static func textFromFieldRange(in element: AXUIElement) -> String? {
@@ -73,7 +77,6 @@ struct EditableSelection {
         return NSWorkspace.shared.frontmostApplication?.processIdentifier == pid
     }
 
-    // Chromium editors can expose an editable selection range while only accepting text via paste.
     private func paste(_ text: String) -> Task<Bool, Never>? {
         guard CGPreflightPostEventAccess(),
               let source = CGEventSource(stateID: .privateState),
@@ -93,8 +96,8 @@ struct EditableSelection {
             return nil
         }
 
-        keyDown.flags = .maskCommand
-        keyUp.flags = .maskCommand
+        keyDown.flags = pasteFlags
+        keyUp.flags = pasteFlags
         keyDown.postToPid(pid)
         keyUp.postToPid(pid)
         return Task { @MainActor in

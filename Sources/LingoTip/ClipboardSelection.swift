@@ -5,6 +5,7 @@ import CoreGraphics
 enum ClipboardSelection {
     case vsCode
     case telegram
+    case keynote
 
     init?(bundleID: String?) {
         switch bundleID {
@@ -12,6 +13,8 @@ enum ClipboardSelection {
             self = .vsCode
         case "ru.keepcoder.Telegram", "org.telegram.desktop", "com.tdesktop.Telegram":
             self = .telegram
+        case "com.apple.iWork.Keynote", "com.apple.Keynote":
+            self = .keynote
         default:
             return nil
         }
@@ -46,7 +49,7 @@ enum ClipboardSelection {
 
         // The target may write to the pasteboard asynchronously.
         let deadline = DispatchTime.now() + .milliseconds(500)
-        let maximumUpdates = self == .telegram ? 2 : 1
+        let maximumUpdates = self == .vsCode ? 1 : 2
         repeat {
             try? await Task.sleep(nanoseconds: 20_000_000)
             let currentCount = pasteboard.changeCount
@@ -54,7 +57,7 @@ enum ClipboardSelection {
             guard updates <= maximumUpdates else {
                 return .unavailable("The clipboard changed again. Press Control+T to try again.")
             }
-            if self == .telegram, NSWorkspace.shared.frontmostApplication?.processIdentifier != pid {
+            if self != .vsCode, NSWorkspace.shared.frontmostApplication?.processIdentifier != pid {
                 return .unavailable("The active app changed. Press Control+T to try again.")
             }
             if let result = copiedSelection(on: pasteboard, clipboardUpdates: updates) {
@@ -71,9 +74,14 @@ enum ClipboardSelection {
         if pasteboard.changeCount == previous.changeCount {
             return .unavailable("⌘C did not copy any new text.")
         }
-        return .unavailable(self == .vsCode
-            ? "Could not verify the selection using VS Code clipboard metadata."
-            : "Telegram did not copy a text selection.")
+        switch self {
+        case .vsCode:
+            return .unavailable("Could not verify the selection using VS Code clipboard metadata.")
+        case .telegram:
+            return .unavailable("Telegram did not copy a text selection.")
+        case .keynote:
+            return .unavailable("Select text inside a Keynote text box.")
+        }
     }
 
     @MainActor
@@ -84,6 +92,18 @@ enum ClipboardSelection {
             guard clipboardUpdates == 1 || (clipboardUpdates == 2
                 && pasteboard.data(forType: .init("TelegramTextPboardType")) != nil) else { return nil }
             guard let text = pasteboard.string(forType: .string) else { return nil }
+            return text.isEmpty ? .unavailable("No text selected.") : .text(text, via: .clipboard)
+        case .keynote:
+            let types = pasteboard.types ?? []
+            guard clipboardUpdates == 1 || (clipboardUpdates == 2
+                && types.contains(.init("com.apple.iWork.TSPNativeMetadata"))) else { return nil }
+
+            if types.contains(.init("com.apple.iWork.pasteboardState.hasNativeDrawables")) {
+                return .unavailable("Select text inside a Keynote text box.")
+            }
+            let text = pasteboard.string(forType: .string)
+                ?? pasteboard.data(forType: .rtf).flatMap { NSAttributedString(rtf: $0, documentAttributes: nil)?.string }
+            guard let text else { return nil }
             return text.isEmpty ? .unavailable("No text selected.") : .text(text, via: .clipboard)
         case .vsCode:
             guard clipboardUpdates == 1,
